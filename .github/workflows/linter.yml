@@ -3,33 +3,40 @@ on:
   pull_request:
     branches: [master]
 permissions:
-  actions: write
   contents: write
-  pull-requests: write
+concurrency:
+  group: linter-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   eslint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HEAD_REF: ${{ github.head_ref }}
+      IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}
+          ref: ${{ env.IS_SAME_REPO == 'true' && github.head_ref || '' }}
       - name: Set up Node.js
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v7
         with:
-          node-version: '18'
+          node-version: '26'
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-save
       - name: Run ESLint with fix
         run: npm run lint:fix
       - name: Commit and push changes back to PR
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: env.IS_SAME_REPO == 'true'
         run: |
-          git config --global user.name 'Irfan Shadik Rishad'
-          git config --global user.email '77362427+irfanshadikrishad@users.noreply.github.com'
-          git add .
-          git diff --quiet || git commit -m "chore: apply linting fixes"
-          git push origin HEAD:${{ github.head_ref }}
-      - name: Run EsLint without fix
+          git config user.name 'Irfan Shadik Rishad'
+          git config user.email '77362427+irfanshadikrishad@users.noreply.github.com'
+          git add -u
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: apply linting fixes"
+            git pull --rebase origin "$HEAD_REF"
+            git push origin "HEAD:${HEAD_REF}"
+          fi
+      - name: Run ESLint without fix
         run: npm run lint

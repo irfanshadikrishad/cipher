@@ -2,53 +2,64 @@ name: npmjs
 on:
   release:
     types: [published]
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
           ref: master
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
         with:
-          node-version: 20.x
+          node-version: '26'
           registry-url: https://registry.npmjs.org
-      - name: Configure Git
-        run: |
-          git config --global user.name "Irfan Shadik Rishad"
-          git config --global user.email "irfanshadikrishad@gmail.com"
-      - name: Bump Version
-        run: |
-          TAG="${{ github.event.release.tag_name }}"
-          if [[ "$TAG" == *"-major" ]]; then
-            npm version major --no-git-tag-version
-          elif [[ "$TAG" == *"-minor" ]]; then
-            npm version minor --no-git-tag-version
-          else
-            npm version patch --no-git-tag-version
-          fi
-      - name: Get Version
-        id: version
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-        shell: bash
-      - name: Commit the Version
+          package-manager-cache: false # no shared cache in release builds
+      - name: Resolve version from tag
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ env.VERSION }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          git add package.json package-lock.json
-          git commit -m "chore(npmjs): v${VERSION}"
-          git push origin master
-      - name: Install Dependencies
+          VERSION="${TAG#v}"
+          SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "$VERSION" =~ $SEMVER || "$VERSION" =~ -(major|minor|patch)$ ]]; then
+            echo "::error::Tag must look like v1.2.3 or v1.2.3-beta.1, got '$TAG'"
+            exit 1
+          fi
+          DIST_TAG=latest
+          if [[ "$VERSION" == *-* ]]; then DIST_TAG=next; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "DIST_TAG=$DIST_TAG" >> "$GITHUB_ENV"
+      - name: Install dependencies
         run: npm ci
-      - name: Build Project
+      - name: Set version
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - name: Build project
         run: npm run build
-      - name: Publish Package
-        run: npm publish --provenance --access public
+      - name: Publish package
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          if [[ -n "$(npm view "$NAME@$VERSION" version 2>/dev/null)" ]]; then
+            echo "::warning::$NAME@$VERSION is already published, skipping"
+          else
+            npm publish --provenance --access public --tag "$DIST_TAG"
+          fi
+      - name: Commit the version
+        run: |-
+          git config user.name "Irfan Shadik Rishad"
+          git config user.email "irfanshadikrishad@gmail.com"
+          git add package.json package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(npmjs): v${VERSION}"
+            git pull --rebase origin master
+            git push origin HEAD:master
+          fi
