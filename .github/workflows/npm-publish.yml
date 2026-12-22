@@ -12,6 +12,8 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    env:
+      HUSKY: 0 # don't run local git hooks in CI
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
