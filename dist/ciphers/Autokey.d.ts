@@ -1,7 +1,7 @@
-import { Cipher } from '../Cipher.js'
+import { Cipher } from '../Cipher.js';
 export declare class Autokey extends Cipher {
-  private key
-  constructor(key: string)
-  encrypt(text: string): string
-  decrypt(text: string): string
+    private key;
+    constructor(key: string);
+    encrypt(text: string): string;
+    decrypt(text: string): string;
 }
