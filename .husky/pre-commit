@@ -1,3 +1,4 @@
 npx --no-install lint-staged
 npm run build
 npm test
+git add dist/
