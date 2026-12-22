@@ -1,61 +1,91 @@
-import { webcrypto } from 'node:crypto';
-import { Cipher } from '../Cipher.js';
-const crypto = webcrypto;
+import { webcrypto } from 'node:crypto'
+import { Cipher } from '../Cipher.js'
+const crypto = webcrypto
 export class ECC extends Cipher {
-    constructor(recipientPublicKey, ownPrivateKey) {
-        super();
-        this.recipientPublicKey = recipientPublicKey;
-        this.ownPrivateKey = ownPrivateKey;
+  constructor(recipientPublicKey, ownPrivateKey) {
+    super()
+    this.recipientPublicKey = recipientPublicKey
+    this.ownPrivateKey = ownPrivateKey
+  }
+  static async generate() {
+    const { publicKey, privateKey } = await crypto.subtle.generateKey(
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      ['deriveKey', 'deriveBits']
+    )
+    return new ECC(publicKey, privateKey)
+  }
+  async encrypt(plaintext) {
+    if (!this.recipientPublicKey) {
+      throw new Error('Recipient public key not set')
     }
-    static async generate() {
-        const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits']);
-        return new ECC(publicKey, privateKey);
+    const ephemeral = await ECC.generate()
+    const sharedKey = await crypto.subtle.deriveKey(
+      { name: 'ECDH', public: this.recipientPublicKey },
+      ephemeral.ownPrivateKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt']
+    )
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const encrypted = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      sharedKey,
+      new TextEncoder().encode(plaintext)
+    )
+    const payload = {
+      iv: ECC.bufToHex(iv),
+      ciphertext: ECC.bufToHex(new Uint8Array(encrypted)),
+      ephemeralPublicHex: await ephemeral.exportPublicKey(),
     }
-    async encrypt(plaintext) {
-        if (!this.recipientPublicKey) {
-            throw new Error('Recipient public key not set');
-        }
-        const ephemeral = await ECC.generate();
-        const sharedKey = await crypto.subtle.deriveKey({ name: 'ECDH', public: this.recipientPublicKey }, ephemeral.ownPrivateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, sharedKey, new TextEncoder().encode(plaintext));
-        const payload = {
-            iv: ECC.bufToHex(iv),
-            ciphertext: ECC.bufToHex(new Uint8Array(encrypted)),
-            ephemeralPublicHex: await ephemeral.exportPublicKey(),
-        };
-        return JSON.stringify(payload);
+    return JSON.stringify(payload)
+  }
+  async decrypt(data) {
+    if (!this.ownPrivateKey) {
+      throw new Error('Own private key not set')
     }
-    async decrypt(data) {
-        if (!this.ownPrivateKey) {
-            throw new Error('Own private key not set');
-        }
-        const { iv, ciphertext, ephemeralPublicHex } = JSON.parse(data);
-        const ephemeralPubKey = await ECC.importPublicKey(ephemeralPublicHex);
-        const sharedKey = await crypto.subtle.deriveKey({ name: 'ECDH', public: ephemeralPubKey }, this.ownPrivateKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-        const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(ECC.hexToBuf(iv)) }, sharedKey, ECC.hexToBuf(ciphertext));
-        return new TextDecoder().decode(decrypted);
+    const { iv, ciphertext, ephemeralPublicHex } = JSON.parse(data)
+    const ephemeralPubKey = await ECC.importPublicKey(ephemeralPublicHex)
+    const sharedKey = await crypto.subtle.deriveKey(
+      { name: 'ECDH', public: ephemeralPubKey },
+      this.ownPrivateKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    )
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: new Uint8Array(ECC.hexToBuf(iv)) },
+      sharedKey,
+      ECC.hexToBuf(ciphertext)
+    )
+    return new TextDecoder().decode(decrypted)
+  }
+  async exportPublicKey() {
+    const key = this.recipientPublicKey ?? this.ownPrivateKey
+    if (!key) {
+      throw new Error('No key available to export')
     }
-    async exportPublicKey() {
-        const key = this.recipientPublicKey ?? this.ownPrivateKey;
-        if (!key) {
-            throw new Error('No key available to export');
-        }
-        const raw = await crypto.subtle.exportKey('raw', key);
-        return ECC.bufToHex(new Uint8Array(raw));
+    const raw = await crypto.subtle.exportKey('raw', key)
+    return ECC.bufToHex(new Uint8Array(raw))
+  }
+  static async importPublicKey(hex) {
+    return crypto.subtle.importKey(
+      'raw',
+      ECC.hexToBuf(hex),
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      []
+    )
+  }
+  // ===== Helpers =====
+  static bufToHex(buf) {
+    return [...buf].map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  static hexToBuf(hex) {
+    const bytes = new Uint8Array(hex.length / 2)
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
     }
-    static async importPublicKey(hex) {
-        return crypto.subtle.importKey('raw', ECC.hexToBuf(hex), { name: 'ECDH', namedCurve: 'P-256' }, true, []);
-    }
-    // ===== Helpers =====
-    static bufToHex(buf) {
-        return [...buf].map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-    static hexToBuf(hex) {
-        const bytes = new Uint8Array(hex.length / 2);
-        for (let i = 0; i < bytes.length; i++) {
-            bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-        }
-        return bytes.buffer;
-    }
+    return bytes.buffer
+  }
 }
