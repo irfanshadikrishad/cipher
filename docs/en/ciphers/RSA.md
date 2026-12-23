@@ -1,3 +1,5 @@
+![RSA encryption demo](../../assets/rsa.gif)
+
 #### RSA CIPHER
 
 RSA (Rivest–Shamir–Adleman) is the canonical asymmetric public-key cipher, based on the mathematical difficulty of factoring large integers. Messages are encrypted with the recipient's public key and can only be decrypted with the corresponding private key.
