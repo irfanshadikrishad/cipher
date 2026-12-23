@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [master]
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: code-quality-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -13,40 +13,22 @@ jobs:
     timeout-minutes: 10
     env:
       HUSKY: 0 # don't run local git hooks in CI
-      HEAD_REF: ${{ github.head_ref }}
-      IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.IS_SAME_REPO == 'true' && github.head_ref || '' }}
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
       - name: Install dependencies
+        id: install
         run: npm ci
-      - name: Run ESLint with fix
-        run: npm run lint:fix
-      - name: Run Prettier
-        run: npm run format
-      - name: Commit and push changes back to PR
-        if: env.IS_SAME_REPO == 'true'
-        run: |
-          git config user.name 'Irfan Shadik Rishad'
-          git config user.email '77362427+irfanshadikrishad@users.noreply.github.com'
-          git add -u
-          if git diff --cached --quiet; then
-            echo "No changes to commit."
-          else
-            git diff --cached --name-only
-            git commit -m "chore: apply lint and formatting fixes"
-            git pull --rebase origin "$HEAD_REF"
-            git push origin "HEAD:${HEAD_REF}"
-          fi
-      - name: Check formatting on fork PRs
-        if: env.IS_SAME_REPO != 'true'
-        run: git diff --exit-code
-      - name: Run ESLint without fix
+      - name: Run ESLint
         run: npm run lint
+      - name: Check formatting
+        # Runs even if ESLint fails, so you see all problems at once
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx --no-install prettier . --check
