@@ -1,3 +1,5 @@
+![Caesar cipher demo](/docs/assets/caesar.gif)
+
 #### @irfanshadikrishad/cipher
 
 A versatile and secure cryptographic library for implementing various cipher algorithms in Node.js applications with zero/0 dependencies.
